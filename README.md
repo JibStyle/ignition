@@ -1,8 +1,12 @@
 # Ignition
 
-Arma 3 game server, wrapped in Docker image, deployed to AWS EC2.
+Dockerized Arma 3 game server with AWS EC2 infrastructure. Local gameplay is
+supported; automated container deployment to EC2 is planned.
 
-## Current Files
+## Project Structure
+
+The following files and directories define the infrastructure, container image,
+server configuration, and startup workflow.
 
 ### `cloudformation.yaml`
 
@@ -45,12 +49,168 @@ without changing `known_hosts`. Requires configured AWS credentials with
 permission to read the stack resource and EC2 console output, plus network
 access to the host’s SSH port.
 
-## Future Milestones
+### `Dockerfile`
 
-1. Import external project containing Dockerized game server.
-2. Push Docker image to ECR and run on EC2 instance.
+Builds a Debian Bookworm-based image containing SteamCMD, Python with PyYAML,
+runtime libraries, and the server startup scripts.
 
-## Deployment Commands
+Runs as a non-root `ignition` user. Build arguments `IGNITION_UID` and
+`IGNITION_GID` let the host supply matching user and group IDs for bind-mount
+permissions.
+
+The image does not include Arma 3 or credentials. At startup, `app.bash` uses
+the supplied Steam credentials to download or update game files under `/game`,
+reads host-provided configuration from `/config`, and launches the server.
+
+Documents UDP ports 2302–2306 with `EXPOSE`; this does not publish ports or
+change firewall rules.
+
+### `scripts/`
+
+Scripts that install, configure, and launch the Arma 3 server inside the
+container.
+
+#### `app.bash`
+
+Container entrypoint that prepares and launches the Arma 3 server:
+
+1. Runs SteamCMD using `STEAM_USERNAME` and `STEAM_PASSWORD` to install or
+   update the server and Workshop mods under `/game`.
+2. Rebuilds `/game/mods` from Workshop symlinks and copies of local mods.
+3. Rebuilds `/game/keys` from saved vanilla keys and mod signing keys.
+4. Lowercases mod and key paths for Linux compatibility.
+5. Generates launch parameters and copies server configuration, profiles, and
+   missions from `/config` into `/game`.
+6. Launches `/game/arma3-server.sh` using `exec` for signal handling.
+
+Accepts `-f` to skip SteamCMD when `/game/arma3server_x64` already exists. Mod
+preparation and configuration still run in this mode.
+
+Requires writable `/game` storage and readable configuration under `/config`.
+
+#### Helper Scripts
+
+Called by `app.bash`:
+
+- `generate_steamcmd_script.py`: Generates SteamCMD installation and update
+  commands.
+- `get_mod_ids.py`: Lists Workshop mod IDs and names.
+- `get_mod_paths.py`: Lists local mod paths and names.
+- `generate_par_file.py`: Generates the server’s launch parameter file.
+- `lowercase-file-paths.bash`: Normalizes mod and key paths to lowercase for
+  Linux compatibility.
+
+### `config/`
+
+Host-supplied configuration, mounted read-only at `/config`:
+
+- `server/arma3-server.sh`: Launches the game server with the desired
+  arguments, using `exec` so it receives container stop signals.
+- `server/mods.yaml`: Defines Workshop and local mods used by the preparation
+  scripts.
+- `server/server.cfg`: Arma 3 server settings.
+- `mods/` (optional): Local mod files referenced by `mods.yaml`.
+- `profiles/` (optional): Profile files copied into `/game/profiles/home`.
+- `mpmissions/` (optional): Mission files copied into `/game/mpmissions`.
+
+Keep committed configuration free of credentials and other private values.
+
+## Local Development
+
+Requires Docker and a Linux shell, such as Debian under WSL2. Run commands from
+the repository root as your normal user, not root.
+
+### Configuration
+
+Supply the game configuration files under `./config`.
+
+Create `docker.env.local` with credentials for a dedicated Steam account:
+
+```dotenv
+STEAM_USERNAME=username
+STEAM_PASSWORD=password with spaces
+TERM=dumb
+```
+
+Values may contain spaces; do not add shell-style quotes, because `docker run
+--env-file` treats them as part of the value.
+
+Restrict access to the credentials file:
+
+```sh
+chmod 600 docker.env.local
+```
+
+Files matching `*.local` are excluded from Git and the Docker build context.
+Credentials are still accessible to Docker administrators and are written into
+the generated SteamCMD script inside the container.
+
+### Build
+
+Build with your host user’s UID and GID so the container can access the
+bind-mounted files using the same permissions:
+
+```sh
+docker build \
+  --build-arg IGNITION_UID="$(id -u)" \
+  --build-arg IGNITION_GID="$(id -g)" \
+  -t ignition:local .
+```
+
+Rebuild after changing the Dockerfile or bundled scripts.
+
+### Run
+
+Create the directory for downloaded game files:
+
+```sh
+mkdir -p game
+```
+
+The container uses two bind mounts:
+
+- `./game` → `/game`, writable. Stores downloaded game files and generated
+  runtime files. Entirely managed by the container; do not edit manually.
+  Excluded from Git and the Docker build context.
+- `./config` → `/config`, read-only inside the container. Files remain writable
+  from the host.
+
+Run in the foreground, with logs displayed in the terminal:
+
+```sh
+docker run --rm \
+  --name ignition \
+  --env-file docker.env.local \
+  --mount "type=bind,source=$PWD/game,target=/game" \
+  --mount "type=bind,source=$PWD/config,target=/config,readonly" \
+  -p "127.0.0.1:2302-2306:2302-2306/udp" \
+  ignition:local
+```
+
+Startup runs SteamCMD to install or update the game and mods, generates runtime
+configuration, and launches the server. No interactive input is required.
+
+UDP ports 2302–2306 are published on the host’s loopback address only, not
+exposed to the LAN or internet. With Docker Desktop’s WSL2 backend, connect
+from Arma 3 on the same Windows machine using **Direct Connect**, address
+`127.0.0.1`, and port `2302`. Supply the configured server password and
+matching client mods, if required.
+
+### Stop
+
+From another terminal:
+
+```sh
+docker stop --time 60 ignition
+```
+
+Docker allows up to 60 seconds for graceful shutdown before forcibly
+terminating the container.
+
+The container is automatically removed after it exits. The host’s `game` and
+`config` directories remain. Run the same `docker run` command to start again.
+
+## AWS Infrastructure
 
 ### Deploy
 
@@ -104,3 +264,13 @@ aws cloudformation delete-stack --stack-name "$STACK_NAME"
 aws cloudformation wait stack-delete-complete \
   --stack-name "$STACK_NAME"
 ```
+
+## Future Milestones
+
+1. Push the Docker image to Amazon ECR.
+2. Automate running the Arma 3 container on EC2, including configuration,
+   credentials, persistent storage, and game-port security group rules.
+3. Run a TeamSpeak container alongside Arma 3, with its own configuration,
+   persistent storage, and required ports.
+4. Measure CPU, memory, storage, and costs during real sessions to guide
+   instance sizing and operating schedule.
