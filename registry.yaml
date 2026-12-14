@@ -1,0 +1,19 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Private container registry for Ignition.
+
+Resources:
+  Repository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Delete
+    Properties:
+      ImageTagMutability: MUTABLE
+      EmptyOnDelete: true
+
+Outputs:
+  RepositoryName:
+    Description: ECR repository name.
+    Value: !Ref Repository
+
+  RepositoryUri:
+    Description: ECR repository URI, without an image tag.
+    Value: !GetAtt Repository.RepositoryUri

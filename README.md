@@ -1,7 +1,8 @@
 # Ignition
 
-Dockerized Arma 3 game server with AWS EC2 infrastructure. Local gameplay is
-supported; automated container deployment to EC2 is planned.
+Dockerized Arma 3 game server with AWS EC2 infrastructure and private image
+publishing to Amazon ECR. Local gameplay is supported; automated container
+deployment to EC2 is planned.
 
 ## Project Structure
 
@@ -48,6 +49,21 @@ If the trusted fingerprint is unavailable or the fingerprints differ, it exits
 without changing `known_hosts`. Requires configured AWS credentials with
 permission to read the stack resource and EC2 console output, plus network
 access to the host’s SSH port.
+
+### `registry.yaml`
+
+Separate CloudFormation stack for the private Amazon ECR repository:
+
+- Uses a mutable `latest` tag.
+- Remains independent of the EC2 stack.
+- Deletes the repository and all its images when the registry stack is deleted.
+- Outputs the repository name and URI.
+
+Overwriting `latest` can leave older images untagged and consuming storage;
+automatic image cleanup is not configured.
+
+Published images use the default UID/GID `10001`. Bind-mounted game storage
+must be writable by that user.
 
 ### `Dockerfile`
 
@@ -267,10 +283,9 @@ aws cloudformation wait stack-delete-complete \
 
 ## Future Milestones
 
-1. Push the Docker image to Amazon ECR.
-2. Automate running the Arma 3 container on EC2, including configuration,
+1. Automate running the Arma 3 container on EC2, including configuration,
    credentials, persistent storage, and game-port security group rules.
-3. Run a TeamSpeak container alongside Arma 3, with its own configuration,
+2. Run a TeamSpeak container alongside Arma 3, with its own configuration,
    persistent storage, and required ports.
-4. Measure CPU, memory, storage, and costs during real sessions to guide
+3. Measure CPU, memory, storage, and costs during real sessions to guide
    instance sizing and operating schedule.
