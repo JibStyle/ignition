@@ -27,12 +27,12 @@ RUN mkdir steam                                                               \
     && tar -xzf /tmp/steamcmd.tar.gz -C steam                                 \
     && rm /tmp/steamcmd.tar.gz
 
-COPY --chown=ignition:ignition scripts /home/ignition
-
 RUN python3 -m venv .venv \
     && .venv/bin/pip install --no-cache-dir pyyaml
 
 VOLUME /game /config
 EXPOSE 2302/udp 2303/udp 2304/udp 2305/udp 2306/udp
+
+COPY --chown=ignition:ignition scripts /home/ignition
 
 ENTRYPOINT ["bash", "app.bash"]
