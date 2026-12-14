@@ -15,18 +15,25 @@ CloudFormation template provisioning a single EC2 host for ignitionarma.com:
 
 - **Network:** VPC (`10.0.0.0/16`), subnet (`10.0.1.0/24`), internet gateway,
   and routing for internet access.
-- **Instance:** An `m6i.large` using Amazon Linux 2023 by default, with an
-  existing SSH key pair. The security group permits inbound SSH only from the
-  supplied IPv4 CIDR; no application ports are opened.
+- **Instance:** An `m6i.large` using a supplied, pinned Amazon Linux 2023
+  x86-64 AMI and an existing SSH key pair. The security group permits inbound
+  SSH only from the supplied IPv4 CIDR; no application ports are opened.
+- **Storage:** A gp3 root volume, defaulting to 300 GiB. Data survives instance
+  stops, but the volume is deleted when the instance is terminated.
+- **Bootstrap:** Installs Docker on first boot and enables it to start on
+  subsequent boots. Docker administration requires `sudo`.
 - **Addressing:** An Elastic IP attached to the instance and a Route 53 `A`
   record pointing the supplied hostname to that IP, with a 60-second TTL.
-- **Inputs:** SSH CIDR, existing EC2 key-pair name, existing public hosted-zone
-  ID, and hostname. The AMI can be overridden through an SSM parameter.
-- **Output:** The instance’s public Elastic IP.
+- **Inputs:** SSH CIDR, existing EC2 key-pair name, pinned AMI ID, root-volume
+  size, existing public hosted-zone ID, and hostname.
+- **Outputs:** The instance’s public Elastic IP and instance ID.
 
-This provisions infrastructure only; it does not install or configure
-application software. The instance’s logical resource ID, `Instance`, is also
+This provisions the host and installs Docker; it does not yet deploy the
+application container. The instance’s logical resource ID, `Instance`, is also
 used by `verify-host.sh`.
+
+CloudFormation does not wait for Docker installation to finish or report
+bootstrap failures as stack deployment failures.
 
 ### `verify-host.sh`
 
@@ -237,6 +244,19 @@ Deployment creates billable AWS resources and a public DNS record. SSH access
 is restricted to your current public IPv4 address. The IP lookup sends a
 request to `checkip.amazonaws.com`.
 
+Supply an Amazon Linux 2023 x86-64 AMI ID. To look up the current image:
+
+```sh
+aws ssm get-parameter \
+  --name \
+    "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64" \
+  --query "Parameter.Value"
+```
+
+Save the returned ID in your deployment configuration rather than resolving it
+on every deployment. Changing the AMI ID replaces the instance and deletes its
+root volume; treat AMI upgrades as planned maintenance.
+
 Replace the placeholder values before running:
 
 ```sh
@@ -244,6 +264,7 @@ STACK_NAME="my-project"
 KEY_NAME="your-ec2-key-pair"
 HOSTED_ZONE_ID="your-hosted-zone-id"
 HOSTNAME="host.example.com"
+AMI_ID="ami-replace-with-pinned-value"
 
 MY_IP=$(curl -4 --fail --silent --show-error \
   https://checkip.amazonaws.com)
@@ -255,7 +276,8 @@ aws cloudformation deploy \
     SshCidr="${MY_IP}/32" \
     KeyName="$KEY_NAME" \
     HostedZoneId="$HOSTED_ZONE_ID" \
-    Hostname="$HOSTNAME"
+    Hostname="$HOSTNAME" \
+    AmiId="$AMI_ID"
 ```
 
 After deployment, verify and save the SSH host key:
@@ -265,6 +287,28 @@ After deployment, verify and save the SSH host key:
 ```
 
 If boot logs or DNS are not ready, wait briefly and retry.
+
+Connect over SSH and verify initial bootstrap:
+
+```sh
+sudo cloud-init status --wait
+sudo systemctl is-enabled docker
+sudo systemctl is-active docker
+sudo docker version
+```
+
+Docker should report `enabled` and `active`, with both client and server
+information available. If bootstrap fails, inspect
+`/var/log/cloud-init-output.log`.
+
+### Session Lifecycle
+
+Stop the EC2 instance between sessions and start it again when needed. Stopping
+preserves its root volume, Elastic IP, and DNS record, and stops instance
+compute charges. EBS storage and public IPv4 charges continue.
+
+Reserve stack deletion for teardown. Stopping is not a backup; save important
+data separately before destructive changes.
 
 ### Delete
 

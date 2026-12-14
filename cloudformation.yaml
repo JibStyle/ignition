@@ -11,8 +11,13 @@ Parameters:
     Description: Existing EC2 SSH key pair in the deployment region
 
   AmiId:
-    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
-    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Type: AWS::EC2::Image::Id
+    Description: Pinned Amazon Linux 2023 x86-64 AMI ID
+
+  RootVolumeSize:
+    Type: Number
+    Default: 300
+    Description: Root EBS volume size in GiB
 
   HostedZoneId:
     Type: String
@@ -75,6 +80,9 @@ Resources:
 
   Instance:
     Type: AWS::EC2::Instance
+    DependsOn:
+      - InternetRoute
+      - SubnetRouteTableAssociation
     Properties:
       ImageId: !Ref AmiId
       InstanceType: m6i.large
@@ -82,6 +90,33 @@ Resources:
       SubnetId: !Ref Subnet
       SecurityGroupIds:
         - !Ref InstanceSecurityGroup
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: !Ref RootVolumeSize
+            DeleteOnTermination: true
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -euo pipefail
+
+          # The Elastic IP is associated after the instance is created.
+          # Retry installation while internet access becomes available.
+          for attempt in {1..6}; do
+            if dnf install -y docker; then
+              break
+            fi
+
+            if [ "$attempt" -eq 6 ]; then
+              echo "Docker installation failed" >&2
+              exit 1
+            fi
+
+            sleep 10
+          done
+
+          systemctl enable --now docker
 
   ElasticIp:
     Type: AWS::EC2::EIP
@@ -108,3 +143,5 @@ Resources:
 Outputs:
   PublicIp:
     Value: !Ref ElasticIp
+  InstanceId:
+    Value: !Ref Instance
