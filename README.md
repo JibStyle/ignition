@@ -171,8 +171,16 @@ chmod 600 docker.env.local
 ```
 
 Files matching `*.local` are excluded from Git and the Docker build context.
-Credentials are still accessible to Docker administrators and are written into
-the generated SteamCMD script inside the container.
+Credentials remain accessible to Docker administrators.
+
+The startup scripts read credentials from the environment and generate an
+owner-only temporary SteamCMD script. That file is removed after SteamCMD
+finishes or when the startup shell exits; abrupt termination can leave it
+behind in the container. Credentials are unset before subsequent preparation
+and game startup.
+
+Credentials must be nonempty and cannot contain double quotes, backslashes, or
+line breaks. Spaces are supported.
 
 ### Build
 
@@ -217,7 +225,9 @@ docker run --rm \
 ```
 
 Startup runs SteamCMD to install or update the game and mods, generates runtime
-configuration, and launches the server. No interactive input is required.
+configuration, and launches the server. Steam Guard may require authorization
+on a new host. SteamCMD authentication state is not currently persisted across
+container recreation.
 
 UDP ports 2302–2306 are published on the host’s loopback address only, not
 exposed to the LAN or internet. With Docker Desktop’s WSL2 backend, connect
@@ -320,6 +330,22 @@ sudo docker version
 Docker should report `enabled` and `active`, with both client and server
 information available. If bootstrap fails, inspect
 `/var/log/cloud-init-output.log`.
+
+### Container Deployment Status
+
+An updated image has been published to ECR and pulled onto EC2 by digest.
+Container startup and Steam login on EC2 have not yet been tested.
+
+The initial credential-delivery approach uses `/etc/ignition/steam.env`, owned
+by root with mode `600`, inside a root-owned directory with mode `700`. It uses
+the same environment-file format as local development and will be supplied
+through Docker's `--env-file`.
+
+Keep this file outside the repository. Root and Docker administrators can still
+access the credentials. Provisioning the file remains a manual step.
+
+Configuration delivery, persistent game-storage setup, game-port access,
+service management, and stop/start testing remain unfinished.
 
 ### Session Lifecycle
 

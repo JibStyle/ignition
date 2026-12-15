@@ -20,16 +20,25 @@ id_server=233780
 # Activate python venv
 source ~/.venv/bin/activate
 
-# Run steamcmd
+# Run SteamCMD
 echo "hambone: Running Steamcmd..."
 if [ -z "$fast_mode" ] || [ ! -f /game/arma3server_x64 ]; then
-    python generate_steamcmd_script.py         \
-           /config/server/mods.yaml /game    \
-           $id_server $id_game                 \
-           "$STEAM_USERNAME" "$STEAM_PASSWORD" \
-           > /home/ignition/steamcmd.txt
-    ~/steam/steamcmd.sh +runscript /home/ignition/steamcmd.txt
+    steamcmd_script=$(mktemp /tmp/ignition-steamcmd.XXXXXX)
+    trap 'rm -f -- "$steamcmd_script"' EXIT
+
+    python generate_steamcmd_script.py \
+        /config/server/mods.yaml /game \
+        "$id_server" "$id_game" \
+        > "$steamcmd_script"
+
+    ~/steam/steamcmd.sh +runscript "$steamcmd_script"
+
+    rm -f -- "$steamcmd_script"
+    trap - EXIT
 fi
+
+# Do not pass Steam credentials to subsequent preparation or the game.
+unset STEAM_USERNAME STEAM_PASSWORD
 
 # Gather mods
 echo "hambone: Gathering mods..."
