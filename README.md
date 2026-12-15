@@ -24,8 +24,14 @@ CloudFormation template provisioning a single EC2 host for ignitionarma.com:
   subsequent boots. Docker administration requires `sudo`.
 - **Addressing:** An Elastic IP attached to the instance and a Route 53 `A`
   record pointing the supplied hostname to that IP, with a 60-second TTL.
+- **ECR access:** An instance role permits ECR authentication and image pulls
+  from one supplied repository in the same account and region. It grants no
+  push, delete, or secret-reading permissions.
+- **Metadata:** Requires IMDSv2 with a response hop limit of 1. This supports
+  host-side role credentials while restricting typical Docker bridge-network
+  containers from retrieving them; it is not complete container isolation.
 - **Inputs:** SSH CIDR, existing EC2 key-pair name, pinned AMI ID, root-volume
-  size, existing public hosted-zone ID, and hostname.
+  size, existing public hosted-zone ID, hostname, and ECR repository name.
 - **Outputs:** The instance’s public Elastic IP and instance ID.
 
 This provisions the host and installs Docker; it does not yet deploy the
@@ -237,8 +243,13 @@ The container is automatically removed after it exits. The host’s `game` and
 
 ### Deploy
 
-Requires configured AWS credentials and region, an existing EC2 SSH key pair in
-that region, and an existing Route 53 public hosted zone.
+Requires configured AWS credentials and region, an existing EC2 SSH key pair
+in that region, an existing ECR repository in the deployment account and
+region, and an existing Route 53 public hosted zone.
+
+The deployment identity must be permitted to create the template's resources,
+including IAM roles, policies, and instance profiles, and pass the instance
+role to EC2.
 
 Deployment creates billable AWS resources and a public DNS record. SSH access
 is restricted to your current public IPv4 address. The IP lookup sends a
@@ -265,6 +276,7 @@ KEY_NAME="your-ec2-key-pair"
 HOSTED_ZONE_ID="your-hosted-zone-id"
 HOSTNAME="host.example.com"
 AMI_ID="ami-replace-with-pinned-value"
+ECR_REPOSITORY_NAME="your-existing-ecr-repository"
 
 MY_IP=$(curl -4 --fail --silent --show-error \
   https://checkip.amazonaws.com)
@@ -272,13 +284,21 @@ MY_IP=$(curl -4 --fail --silent --show-error \
 aws cloudformation deploy \
   --stack-name "$STACK_NAME" \
   --template-file cloudformation.yaml \
+  --capabilities CAPABILITY_IAM \
   --parameter-overrides \
     SshCidr="${MY_IP}/32" \
     KeyName="$KEY_NAME" \
     HostedZoneId="$HOSTED_ZONE_ID" \
     Hostname="$HOSTNAME" \
-    AmiId="$AMI_ID"
+    AmiId="$AMI_ID" \
+    EcrRepositoryName="$ECR_REPOSITORY_NAME"
 ```
+
+`CAPABILITY_IAM` acknowledges that this template creates IAM resources.
+
+The instance can authenticate to ECR and pull images from the supplied
+repository. Deployment does not automatically log Docker in, pull an image, or
+start a container.
 
 After deployment, verify and save the SSH host key:
 
