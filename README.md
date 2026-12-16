@@ -2,8 +2,9 @@
 
 Dockerized Arma 3 game server with AWS EC2 infrastructure and private image
 publishing to Amazon ECR. Local gameplay and manual EC2 deployment have been
-tested, including public player connectivity. Automated container service
-management is planned.
+tested, including public player connectivity. A systemd service provides
+automatic startup and graceful shutdown across normal EC2 stop/start cycles.
+Complete application deployment and teardown recovery are not yet automated.
 
 ## Project Structure
 
@@ -42,6 +43,27 @@ used by `verify-host.sh`.
 
 CloudFormation does not wait for Docker installation to finish or report
 bootstrap failures as stack deployment failures.
+
+### `systemd/ignition.service`
+
+Manages an existing Docker container named `ignition`:
+
+- Starts automatically at host boot when enabled.
+- Requires Docker and starts after it.
+- Stops before Docker during normal host shutdown.
+- Runs `docker start --attach ignition` to track the container's lifetime.
+- Runs `docker stop ignition` for graceful shutdown.
+- Allows 90 seconds for the stop command, exceeding the container's tested
+  60-second timeout.
+- Does not automatically restart after a crash.
+
+The service requires an existing container configured with `--init`,
+`--stop-signal SIGINT`, and `--stop-timeout 60`. It does not pull images,
+create containers, restore data, or supply Steam credentials.
+
+The host-side service runs as root for Docker access; the container retains
+its configured non-root user. An active service indicates the attached
+Docker client is running, not that Arma has finished loading.
 
 ### `verify-host.sh`
 
@@ -393,32 +415,77 @@ Fast mode skips both game and Workshop updates. For updates, create a container
 without `-f` and supply the protected Steam environment file. Do not run
 multiple containers against the same writable game directory.
 
-Automatic restart and managed service startup/shutdown are not yet configured.
+Managed startup and shutdown are provided by `systemd/ignition.service`.
+Automatic crash recovery is deliberately disabled.
+
+#### Service Installation
+
+First provision the host data and create the `ignition` container with the
+tested runtime settings. Keep its Docker restart policy set to `no`.
+
+Copy `systemd/ignition.service` to
+`/etc/systemd/system/ignition.service` as root, with mode `644`. Validate it
+before enabling:
+
+```sh
+sudo -n systemd-analyze verify \
+  /etc/systemd/system/ignition.service
+sudo -n systemctl daemon-reload
+sudo -n systemctl enable --now ignition.service
+```
+
+Enabling the service makes Arma start on subsequent host boots; `--now` also
+starts it immediately. The container uses its existing public ports.
+
+A warning about the vendor-provided `acpid.socket` using `/var/run` instead of
+`/run` was observed during validation. It is unrelated to this service; systemd
+normalizes that legacy path automatically.
+
+Inspect service status and logs:
+
+```sh
+systemctl --no-pager --full status ignition.service
+sudo -n journalctl -u ignition.service -b --no-pager -n 50
+```
+
+Arma output is available through both the journal and Docker logs. Docker log
+rotation settings do not control journal retention.
+
+Before running a separate update container, stop `ignition.service`. Never run
+multiple containers against the same writable game directory.
 
 ### Session Lifecycle
 
-Stop the EC2 instance between sessions and start it again when needed. Stopping
-preserves its root volume, Elastic IP, and DNS record, and stops instance
-compute charges. EBS storage and public IPv4 charges continue.
+Stop EC2 between sessions and start it when needed. Stopping preserves the
+root volume, Elastic IP, and DNS record, and stops instance compute charges.
+EBS storage and public IPv4 charges continue.
 
-Reserve stack deletion for teardown. Stopping is not a backup; save important
-data separately before destructive changes.
+With `ignition.service` enabled, normal EC2 shutdown gracefully stops Arma,
+and EC2 startup starts it automatically. This lifecycle and a subsequent
+public player connection have been tested.
 
-With the current manual deployment, stop the container before stopping EC2:
-
-```sh
-sudo -n docker stop ignition
-```
-
-After starting EC2 and waiting for Docker to become available, start the
-existing container:
+Use systemd for manual game control:
 
 ```sh
-sudo -n docker start ignition
+sudo -n systemctl stop ignition.service
+sudo -n systemctl start ignition.service
+sudo -n systemctl restart ignition.service
 ```
 
-The container retains its original runtime settings and fast-mode argument.
-Docker automatically starting does not currently start the game container.
+Stopping the service manually does not disable automatic startup on the next
+host boot. There is no automatic restart after a game crash.
+
+The standalone service stop test completed in approximately 2.7 seconds, with
+container exit code `0` and `OOMKilled=false`. During normal EC2 shutdown, the
+previous boot's journal recorded successful service shutdown in approximately
+three seconds.
+
+These guarantees apply to normal shutdown, not forced stops or host failures.
+
+Reserve stack deletion for teardown. Stopping is not a backup. The current
+template deletes the root volume on instance termination, including game data,
+configuration, containers, credentials, and the installed service. Full
+application restoration after stack recreation is not yet automated.
 
 ### Delete
 
@@ -437,8 +504,10 @@ aws cloudformation wait stack-delete-complete \
 
 ## Future Milestones
 
-1. Automate the tested EC2 container deployment, including managed startup,
-   graceful shutdown, configuration delivery, and update workflows.
+1. Automate full application deployment and teardown recovery, including
+   configuration/data restoration, host permissions, pinned-image pulls,
+   container creation, service installation, and separate update workflows.
+   Define and test backups before destructive infrastructure changes.
 2. Run a TeamSpeak container alongside Arma 3, with its own configuration,
    persistent storage, and required ports.
 3. Measure CPU, memory, storage, and costs during real sessions to guide
