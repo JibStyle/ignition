@@ -1,8 +1,9 @@
 # Ignition
 
 Dockerized Arma 3 game server with AWS EC2 infrastructure and private image
-publishing to Amazon ECR. Local gameplay is supported; automated container
-deployment to EC2 is planned.
+publishing to Amazon ECR. Local gameplay and manual EC2 deployment have been
+tested, including public player connectivity. Automated container service
+management is planned.
 
 ## Project Structure
 
@@ -16,8 +17,9 @@ CloudFormation template provisioning a single EC2 host for ignitionarma.com:
 - **Network:** VPC (`10.0.0.0/16`), subnet (`10.0.1.0/24`), internet gateway,
   and routing for internet access.
 - **Instance:** An `m6i.large` using a supplied, pinned Amazon Linux 2023
-  x86-64 AMI and an existing SSH key pair. The security group permits inbound
-  SSH only from the supplied IPv4 CIDR; no application ports are opened.
+  x86-64 AMI and an existing SSH key pair. Inbound SSH is restricted to the
+  supplied IPv4 CIDR. UDP ports 2302–2306 are publicly accessible over IPv4 for
+  Arma 3.
 - **Storage:** A gp3 root volume, defaulting to 300 GiB. Data survives instance
   stops, but the volume is deleted when the instance is terminated.
 - **Bootstrap:** Installs Docker on first boot and enables it to start on
@@ -333,19 +335,65 @@ information available. If bootstrap fails, inspect
 
 ### Container Deployment Status
 
-An updated image has been published to ECR and pulled onto EC2 by digest.
-Container startup and Steam login on EC2 have not yet been tested.
+Manual EC2 deployment has been verified end to end:
 
-The initial credential-delivery approach uses `/etc/ignition/steam.env`, owned
-by root with mode `600`, inside a root-owned directory with mode `700`. It uses
-the same environment-file format as local development and will be supplied
-through Docker's `--env-file`.
+- Steam authentication and game/Workshop downloads.
+- Configuration delivery and persistent game storage.
+- Fast-mode startup without supplying Steam credentials.
+- Public player connection and BattlEye verification.
+- Graceful container shutdown.
 
-Keep this file outside the repository. Root and Docker administrators can still
-access the credentials. Provisioning the file remains a manual step.
+#### Host Layout
 
-Configuration delivery, persistent game-storage setup, game-port access,
-service management, and stop/start testing remain unfinished.
+- `/etc/ignition/steam.env`: root-owned, mode `600`, inside a root-owned
+  directory with mode `700`. Used for runs that perform SteamCMD updates.
+- `/srv/ignition/config`: owned by `root:10001`, mounted read-only at
+  `/config`. Directories use mode `750`; files use `640`, except
+  `server/arma3-server.sh`, which uses `750`.
+- `/srv/ignition/game`: owned by `10001:10001`, mounted writable at `/game`.
+
+Numeric UID/GID permissions apply across bind mounts. The container reads
+configuration through group `10001` and owns writable game storage.
+
+These directories reside on the instance's root volume. They survive stop/start
+but are deleted on instance termination with the current template.
+
+Configuration is transferred manually. Exclude editor backup files such as `*~`
+when synchronizing it. Root and Docker administrators can access Steam
+credentials, including credentials retained in stopped container metadata.
+
+#### Tested Runtime Settings
+
+The EC2 container uses:
+
+- An image pinned by digest.
+- `--init`.
+- `--stop-signal SIGINT`.
+- `--stop-timeout 60`.
+- UDP publishing with `-p "2302-2306:2302-2306/udp"`.
+- Docker log rotation with `max-size=10m` and `max-file=3`.
+
+The initial default shutdown timed out and required forced termination. With
+the init process and SIGINT configured, shutdown completed in about three
+seconds with exit code `0`. These settings were tested together.
+
+Arma stdout is captured by Docker. Follow it with:
+
+```sh
+sudo -n docker logs --follow --tail 100 ignition
+```
+
+##### Fast Mode and Updates
+
+Passing `-f` to the image skips SteamCMD when `/game/arma3server_x64` exists.
+Mod preparation and configuration still run. This mode has been tested without
+supplying Steam credentials.
+
+Fast mode skips both game and Workshop updates. For updates, create a container
+without `-f` and supply the protected Steam environment file. Do not run
+multiple containers against the same writable game directory.
+
+Automatic restart and managed service startup/shutdown are not yet configured.
 
 ### Session Lifecycle
 
@@ -355,6 +403,22 @@ compute charges. EBS storage and public IPv4 charges continue.
 
 Reserve stack deletion for teardown. Stopping is not a backup; save important
 data separately before destructive changes.
+
+With the current manual deployment, stop the container before stopping EC2:
+
+```sh
+sudo -n docker stop ignition
+```
+
+After starting EC2 and waiting for Docker to become available, start the
+existing container:
+
+```sh
+sudo -n docker start ignition
+```
+
+The container retains its original runtime settings and fast-mode argument.
+Docker automatically starting does not currently start the game container.
 
 ### Delete
 
@@ -373,8 +437,8 @@ aws cloudformation wait stack-delete-complete \
 
 ## Future Milestones
 
-1. Automate running the Arma 3 container on EC2, including configuration,
-   credentials, persistent storage, and game-port security group rules.
+1. Automate the tested EC2 container deployment, including managed startup,
+   graceful shutdown, configuration delivery, and update workflows.
 2. Run a TeamSpeak container alongside Arma 3, with its own configuration,
    persistent storage, and required ports.
 3. Measure CPU, memory, storage, and costs during real sessions to guide

@@ -81,6 +81,12 @@ Resources:
           FromPort: 22
           ToPort: 22
           CidrIp: !Ref SshCidr
+          Description: SSH from the configured IPv4 CIDR
+        - IpProtocol: udp
+          FromPort: 2302
+          ToPort: 2306
+          CidrIp: 0.0.0.0/0
+          Description: Public Arma 3 game traffic
 
   InstanceRole:
     Type: AWS::IAM::Role
