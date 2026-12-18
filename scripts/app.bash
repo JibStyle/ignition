@@ -81,15 +81,17 @@ echo "hambone: Gathering server files..."
 python generate_par_file.py /config/server/mods.yaml mods > /game/arma.par
 cp /config/server/server.cfg /game/server.cfg
 cp /config/server/arma3-server.sh /game/arma3-server.sh
-if [ -d /config/profiles ] && [ "$(ls -A /config/profiles)" ]
-then
+# Seed defaults only on first initialization; preserve existing profiles.
+if [ ! -e /game/profiles ] && [ ! -L /game/profiles ]; then
     mkdir -p /game/profiles/home
-    cp -r /config/profiles/* /game/profiles/home/
+    if [ -d /config/profiles ]; then
+        cp -R /config/profiles/. /game/profiles/home/
+    fi
 fi
-if [ -d /config/mpmissions ] && [ "$(ls -A /config/mpmissions)" ]
-then
+# Copy supplied missions on every startup, including hidden files.
+if [ -d /config/mpmissions ]; then
     mkdir -p /game/mpmissions
-    cp -r /config/mpmissions/* /game/mpmissions/
+    cp -R /config/mpmissions/. /game/mpmissions/
 fi
 
 # Run arma server

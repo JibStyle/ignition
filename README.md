@@ -36,7 +36,7 @@ The container uses two bind mounts:
   - `server/mods.yaml`: Workshop and local mod definitions.
   - `server/server.cfg`: Arma settings.
   - `mods/`: Optional local mods referenced by `mods.yaml`.
-  - `profiles/`: Optional files copied into `/game/profiles/home`.
+  - `profiles/`: Optional defaults seeded only when `/game/profiles` is absent.
   - `mpmissions/`: Optional files copied into `/game/mpmissions`.
 
 Startup normally runs SteamCMD, prepares mods and signing keys, copies
@@ -366,6 +366,11 @@ same writable game directory.
 The update workflow and restoration after stack recreation remain manual.
 Define backup scope and test restoration before destructive infrastructure
 changes. Stopping EC2 is not a backup.
+
+For profile recovery, back up the entire host directory
+`/srv/ignition/game/profiles` while the server is stopped cleanly. Restore it
+before the first application start and ensure ownership is `10001:10001`.
+Restored profiles take precedence over the initial files in `/config/profiles`.
 
 ### Teardown
 

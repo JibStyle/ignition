@@ -1,3 +1,4 @@
 *.local
 /game
 /config/mods/
+/backups
