@@ -1,0 +1,8 @@
+# -*- mode: sh; sh-shell: bash; -*-
+
+AWS_REGION="us-west-1"
+STACK_NAME="your-stack-name"
+SERVER_HOST="host.example.com"
+SSH_USER="ec2-user"
+SSH_KEY="$HOME/.ssh/your-key.pem"
+CONFIG_SOURCE="$REPO_ROOT/config"

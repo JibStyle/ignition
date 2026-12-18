@@ -3,10 +3,8 @@
 Dockerized Arma 3 server with AWS EC2 infrastructure and private images in
 Amazon ECR.
 
-Local gameplay, manual EC2 deployment, public connectivity, and graceful EC2
-stop/start have been tested. A systemd service starts an existing container at
-boot. Full application deployment, updates, backups, and restoration after
-infrastructure teardown are not yet automated.
+The operator scripts and two-container workflow are not yet runtime-tested.
+Infrastructure provisioning and application installation remain manual.
 
 ## Project Overview
 
@@ -16,8 +14,10 @@ infrastructure teardown are not yet automated.
 - `scripts/app.bash`: Downloads or updates game files, prepares mods and
   configuration, and launches Arma.
 - `config/`: Host-provided server configuration.
-- `systemd/ignition.service`: Starts and gracefully stops an existing container
-  named `ignition`.
+- `ops/`: Local operator script, host helper, and example settings.
+- `Makefile`: EC2 start/stop, configuration deployment, mode selection, and
+  logs.
+- `systemd/ignition.service`: Runs the selected existing container on request.
 - `verify-host.sh`: Verifies an EC2 SSH host key against its fingerprint
   retrieved through the authenticated AWS API.
 
@@ -133,6 +133,34 @@ docker stop --time 60 ignition
 Docker allows 60 seconds before forced termination. The container is removed
 after exit; the host's `game` and `config` directories remain. Run the same
 `docker run` command to start again.
+
+## Operator Commands
+
+For an already-configured EC2 host. Copy `ops/settings.example` to
+`ops/settings.local` and customize it. The settings file is sourced as Bash;
+keep it trusted and free of Steam credentials.
+
+Requires Bash, Make, AWS CLI, OpenSSH, GNU tar, and flock locally; rsync on
+the host.
+
+```sh
+make start    # Start EC2 and wait for SSH; does not start Arma
+make fast     # Deploy configuration and start/restart Arma with -f
+make update   # Deploy configuration and start/restart Arma without -f
+make logs     # Follow logs; disconnecting leaves Arma running
+make stop     # Shut down EC2 normally and wait until stopped
+```
+
+Plain `make` streams logs. Run targets individually. `fast` and `update`
+require running EC2 and always restart the application.
+
+Configuration deployment exactly mirrors the local source, excluding `*~`.
+Host-only configuration files are removed. Configuration mirroring does not
+modify `/game`; subsequent application startup prepares game files normally.
+Links and special files are rejected. Upload and validation precede shutdown,
+but activation failures can leave partial configuration and Arma stopped.
+
+These commands do not provision infrastructure or install the application.
 
 ## AWS Operations
 
@@ -262,8 +290,9 @@ administration requires `sudo`.
 
 ### Application Setup
 
-Application deployment remains manual; the following describes the tested
-layout and runtime contract, not a complete installation procedure.
+Application deployment remains manual. The host layout below was previously
+tested; the two-container service setup is not yet runtime-tested. This is a
+runtime contract, not a complete installation procedure.
 
 #### Host Layout
 
@@ -281,7 +310,9 @@ as `*~` when transferring configuration.
 
 #### Container Settings
 
-The tested EC2 container is named `ignition` and uses:
+The intended EC2 setup uses two reusable containers, `ignition-fast` and
+`ignition-update`, sharing the same game and configuration directories. Both
+use:
 
 - An image pinned by digest.
 - `--init`, `--stop-signal SIGINT`, and `--stop-timeout 60`.
@@ -290,82 +321,69 @@ The tested EC2 container is named `ignition` and uses:
 - Docker log rotation: `max-size=10m`, `max-file=3`.
 - Docker restart policy `no`; systemd manages startup.
 
-The init and signal settings were tested together and produced graceful
-shutdown. Their individual effects were not isolated.
+Both containers receive credentials from `/etc/ignition/steam.env` when
+created. `ignition-fast` runs with `-f`; `ignition-update` runs without it,
+updating content before launching Arma. Fast mode also attempts downloads
+when the game executable is absent.
 
-For normal sessions, the container runs with `-f` and no Steam credentials.
-Initial downloads and updates require a separate credential-bearing run without
-`-f`.
+Credentials remain in both containers' Docker metadata, even while stopped.
+Recreate containers when changing credentials or other creation-time settings.
+Never run both containers simultaneously.
 
-#### Install the Service
+#### Service Setup
 
-First create the container and provision its data. The service does not pull
-images, create containers, restore data, or supply credentials.
+Before using the operator commands:
 
-Copy `systemd/ignition.service` to `/etc/systemd/system/ignition.service` as
-root, mode `644`, then validate:
+- Create both containers with the settings above.
+- Install `ops/host.bash` as `/usr/local/sbin/ignition-host`, owned by
+  `root:root`, mode `644`.
+- Install `systemd/ignition.service` in `/etc/systemd/system`.
+- Ensure Bash, Docker, flock, GNU tar, and rsync are available on the host.
+- Remove the previous service's boot enablement and reload systemd.
+- Keep Docker enabled at boot, but do not enable `ignition.service`.
 
-```sh
-sudo -n systemd-analyze verify \
-  /etc/systemd/system/ignition.service
-```
+The helper runs through Bash as root for Docker and filesystem access; the
+containers remain non-root. It records the selected mode in
+`/etc/ignition/mode` and prevents overlapping managed application sessions.
 
-The following enables startup on future boots and starts the existing container
-immediately, using its configured public ports:
+The service starts only when requested. Once started, it participates in normal
+host shutdown, allowing 90 seconds for the container's 60-second stop timeout.
+There is no automatic crash restart.
 
-```sh
-sudo -n systemctl daemon-reload
-sudo -n systemctl enable --now ignition.service
-```
-
-The service runs as root for Docker access; the container remains non-root. It
-starts after Docker and stops before Docker during normal shutdown. It attaches
-to the existing container and allows 90 seconds for stopping, exceeding the
-container's 60-second timeout.
-
-There is no automatic crash restart. An active service means the attached
-Docker client is running, not that Arma is ready for players.
+An active service does not establish that Steam updates succeeded or Arma is
+ready for players.
 
 ### Session Lifecycle and Logs
 
-Stop EC2 between sessions and start it when needed. This stops compute charges,
-but EBS storage and public IPv4 charges continue.
+Use `make start` to start EC2, then `make fast` or `make update` to deploy
+configuration and start Arma. After any host reboot, explicitly start Arma
+again. Use `make stop` between sessions.
 
-With the service enabled, normal EC2 shutdown gracefully stops Arma and EC2
-startup starts it again. This lifecycle and a subsequent public player
-connection have been tested. Forced stops and host failures are not covered.
+Stopping EC2 ends compute charges, but EBS storage and public IPv4 charges
+continue. Normal shutdown requests graceful application termination; forced
+stops and host failures are not covered.
 
-Use systemd for manual game control:
+`make logs` shows the selected container's last 100 lines and follows output.
+Run it again after switching modes. Closing the viewer does not stop Arma.
 
-```sh
-sudo -n systemctl stop ignition.service
-sudo -n systemctl start ignition.service
-sudo -n systemctl restart ignition.service
-```
-
-Stopping the service does not disable startup on the next boot.
-
-Inspect status and logs:
+For older retained output, run these read-only commands on the host, including
+from an asynchronous Emacs shell command in a TRAMP directory:
 
 ```sh
-systemctl --no-pager --full status ignition.service
-sudo -n journalctl -u ignition.service -b --no-pager -n 50
-sudo -n docker logs --follow --tail 100 ignition
+sudo -n docker logs ignition-fast
+sudo -n docker logs ignition-update
+sudo -n journalctl -u ignition.service --no-pager
 ```
 
-Arma output appears in both the journal and Docker logs. Docker log rotation
-does not control journal retention.
+Docker logs are separate per container and subject to rotation. The journal
+contains service output across mode switches and has independent retention.
+Neither guarantees a complete historical log.
 
-### Updates and Recovery
+### Backup and Recovery
 
-Fast mode skips both game and Workshop updates. Before running an update
-container, stop `ignition.service`. Run updates without `-f`, supplying the
-protected Steam environment file. Never run concurrent containers against the
-same writable game directory.
-
-The update workflow and restoration after stack recreation remain manual.
-Define backup scope and test restoration before destructive infrastructure
-changes. Stopping EC2 is not a backup.
+Full provisioning and restoration after stack recreation remain manual. Define
+backup scope and test restoration before destructive infrastructure changes.
+Stopping EC2 is not a backup.
 
 For profile recovery, back up the entire host directory
 `/srv/ignition/game/profiles` while the server is stopped cleanly. Restore it
@@ -391,8 +409,8 @@ aws cloudformation wait stack-delete-complete \
 
 ## Next Milestones
 
-1. Define and test backups and restoration, then automate application
-   deployment and recovery, including separate update and fast-mode flows.
+1. Verify the operator workflow on EC2, test backups and restoration, then
+   automate new-stack provisioning and application deployment.
 2. Add TeamSpeak with its own configuration, storage, and ports.
 3. Measure real-session resource use and costs before changing instance sizing
    or making commitments.

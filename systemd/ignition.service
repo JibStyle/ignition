@@ -5,10 +5,7 @@ After=docker.service
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/docker start --attach ignition
-ExecStop=/usr/bin/docker stop ignition
+ExecStart=/bin/bash /usr/local/sbin/ignition-host run
+ExecStop=/bin/bash /usr/local/sbin/ignition-host stop
 TimeoutStopSec=90
 Restart=no
-
-[Install]
-WantedBy=multi-user.target
