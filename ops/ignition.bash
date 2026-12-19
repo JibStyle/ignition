@@ -141,6 +141,23 @@ require_running_instance() {
         fail "EC2 is $instance_state; run make start first."
 }
 
+show_status() {
+    find_instance
+    read_instance_state
+
+    printf "EC2 instance: %s\nEC2 state: %s\n" \
+        "$instance_id" "$instance_state"
+
+    if [[ "$instance_state" != "running" ]]; then
+        return
+    fi
+
+    ssh_host \
+        "sudo -n systemctl show ignition.service \
+             -p ActiveState -p SubState -p Result -p UnitFileState &&
+         sudo -n /bin/bash /usr/local/sbin/ignition-host status"
+}
+
 stream_logs() {
     require_running_instance
 
@@ -209,13 +226,14 @@ run_operation() (
     "$@"
 )
 
-[[ "$#" -eq 1 ]] || fail "Usage: $0 {fast|update|logs|start|stop}"
+[[ "$#" -eq 1 ]] || fail "Usage: $0 {fast|update|logs|start|stop|status}"
 
 case "$1" in
     fast) run_operation deploy_config fast ;;
     update) run_operation deploy_config update ;;
+    status) show_status ;;
     logs) stream_logs ;;
     start) run_operation start_instance ;;
     stop) run_operation stop_instance ;;
-    *) fail "Usage: $0 {fast|update|logs|start|stop}" ;;
+    *) fail "Usage: $0 {fast|update|logs|start|stop|status}" ;;
 esac

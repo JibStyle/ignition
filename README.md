@@ -3,7 +3,7 @@
 Dockerized Arma 3 server with AWS EC2 infrastructure and private images in
 Amazon ECR.
 
-The operator scripts and two-container workflow are not yet runtime-tested.
+The operator workflow has been verified on the existing EC2 deployment.
 Infrastructure provisioning and application installation remain manual.
 
 ## Project Overview
@@ -147,6 +147,7 @@ the host.
 make start    # Start EC2 and wait for SSH; does not start Arma
 make fast     # Deploy configuration and start/restart Arma with -f
 make update   # Deploy configuration and start/restart Arma without -f
+make status   # Show EC2 state and, when running, application status
 make logs     # Follow logs; disconnecting leaves Arma running
 make stop     # Shut down EC2 normally and wait until stopped
 ```
@@ -290,9 +291,9 @@ administration requires `sudo`.
 
 ### Application Setup
 
-Application deployment remains manual. The host layout below was previously
-tested; the two-container service setup is not yet runtime-tested. This is a
-runtime contract, not a complete installation procedure.
+Application deployment remains manual. The host layout and two-container
+service setup below were verified on EC2 on 2026-12-19. This is a runtime
+contract, not a complete installation procedure.
 
 #### Host Layout
 
@@ -409,8 +410,8 @@ aws cloudformation wait stack-delete-complete \
 
 ## Next Milestones
 
-1. Verify the operator workflow on EC2, test backups and restoration, then
-   automate new-stack provisioning and application deployment.
+1. Implement and test profile backup/restoration, then automate new-stack
+   provisioning and application deployment.
 2. Add TeamSpeak with its own configuration, storage, and ports.
 3. Measure real-session resource use and costs before changing instance sizing
    or making commitments.
