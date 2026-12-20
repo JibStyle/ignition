@@ -3,8 +3,8 @@
 Dockerized Arma 3 server with AWS EC2 infrastructure and private images in
 Amazon ECR.
 
-The operator workflow has been verified on the existing EC2 deployment.
-Infrastructure provisioning and application installation remain manual.
+The operator workflow is verified on the existing EC2 deployment. New-stack
+provisioning and initial deployment automation are locally tested only.
 
 ## Project Overview
 
@@ -172,7 +172,7 @@ These commands do not provision infrastructure or install the application.
 - A VPC, public subnet, internet gateway, and routing.
 - An `m6i.large` with a supplied, pinned Amazon Linux 2023 x86-64 AMI.
 - SSH restricted to a supplied IPv4 CIDR; public IPv4 UDP ports 2302–2306.
-- A gp3 root volume, defaulting to 300 GiB.
+- A gp3 root volume, defaulting to 100 GiB.
 - Docker installation on first boot, enabled for subsequent boots.
 - An Elastic IP and Route 53 `A` record with a 60-second TTL.
 - An instance role allowing authentication and image pulls from one ECR
@@ -183,8 +183,9 @@ IMDSv2 is required with response hop limit 1. This restricts typical
 bridge-network containers from retrieving instance-role credentials; it is not
 complete container isolation.
 
-The root volume survives stop/start but is deleted on instance termination. It
-holds all application data unless separately backed up.
+The root volume survives stop/start but is deleted on termination, including
+instance replacement after an AMI change. Back up required data before any
+replacement; all application data resides here unless separately backed up.
 
 The template outputs the instance ID and Elastic IP. Its logical resource ID
 `Instance` is also used by `verify-host.sh`.
@@ -206,94 +207,57 @@ EC2 stack does not delete this separate registry stack.
 Published images use UID/GID `10001`. Deploy images by digest for
 reproducibility.
 
-### Provision the Host
+### Provision and Deploy a New Host
 
-Requires:
+Initial-setup automation is locally tested but not yet verified against AWS.
+The existing deployment's routine operator workflow remains verified.
 
-- Configured AWS credentials and region.
-- An existing EC2 SSH key pair in that region.
-- An existing ECR repository in the deployment account and region.
-- An existing Route 53 public hosted zone.
-- Permission to create the template's resources, including IAM resources, and
-  pass the instance role to EC2.
+Requires configured AWS credentials, an existing EC2 key pair, public hosted
+zone, and ECR repository containing a compatible image running as UID/GID
+`10001:10001`. Deployment also requires Python 3 locally.
 
-Deployment creates billable resources and a public DNS record. The public IP
-lookup below contacts `checkip.amazonaws.com`.
+Configure `ops/settings.local` from `ops/settings.example`, including a pinned
+AMI, image digest, SSH CIDR, and private Steam environment file. See
+Credentials for its format; deployment accepts only the two Steam variables and
+optional `TERM`, without duplicates, using UTF-8 and LF line endings.
 
-Look up an Amazon Linux 2023 x86-64 AMI:
-
-```sh
-aws ssm get-parameter \
-  --name \
-    "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64" \
-  --query "Parameter.Value"
-```
-
-Save the returned ID rather than resolving it on every deployment. Changing the
-AMI replaces the instance and deletes its root volume. Back up required data
-before any replacement.
-
-Replace the placeholders:
+Use a new stack name and unused hostname. After reviewing the AWS account and
+settings:
 
 ```sh
-STACK_NAME="my-project"
-KEY_NAME="your-ec2-key-pair"
-HOSTED_ZONE_ID="your-hosted-zone-id"
-HOSTNAME="host.example.com"
-AMI_ID="ami-replace-with-pinned-value"
-ECR_REPOSITORY_NAME="your-existing-ecr-repository"
-
-MY_IP=$(curl -4 --fail --silent --show-error \
-  https://checkip.amazonaws.com)
-
-aws cloudformation deploy \
-  --stack-name "$STACK_NAME" \
-  --template-file cloudformation.yaml \
-  --capabilities CAPABILITY_IAM \
-  --parameter-overrides \
-    SshCidr="${MY_IP}/32" \
-    KeyName="$KEY_NAME" \
-    HostedZoneId="$HOSTED_ZONE_ID" \
-    Hostname="$HOSTNAME" \
-    AmiId="$AMI_ID" \
-    EcrRepositoryName="$ECR_REPOSITORY_NAME"
+make provision
+make deploy
 ```
 
-`CAPABILITY_IAM` acknowledges creation of IAM resources. SSH ingress is
-restricted to the public IPv4 address obtained above.
+`provision` creates billable infrastructure, IAM resources, public game ports,
+and DNS using CloudFormation `create-stack`. It never updates an existing
+stack. Failure or interruption requires inspecting stack state/events before
+retrying; do not delete an existing stack to bypass a name collision.
 
-Verify and save the SSH host key before connecting:
+`deploy` requires running EC2. It verifies the SSH host key against
+fingerprints retrieved through the authenticated AWS API, saves the matched key
+in `known_hosts`, waits for successful cloud-init, installs rsync if needed,
+pulls the pinned image using the instance role, and installs the application.
 
-```sh
-./verify-host.sh "$STACK_NAME" "$HOSTNAME"
-```
+Credentials travel through SSH standard input into a root-only host file. Both
+containers retain them in Docker metadata. Temporary ECR authentication files
+are removed on normal exit.
 
-The script compares the hostname's scanned ED25519 key against the fingerprint
-in EC2 boot logs retrieved through the authenticated AWS API. Only a match
-replaces that hostname's `known_hosts` entry, using hostname hashing. Failure
-leaves `known_hosts` unchanged.
+Deployment refuses existing application paths, services, or named containers.
+It is not an upgrade or repair command: partial failures require manual
+inspection, not blind deletion and retry.
 
-This requires permission to read the stack resource and EC2 console output,
-plus network access to SSH. If boot logs or DNS are not ready, retry later.
+Both containers remain stopped; selected mode is `update`. Run `make update` to
+download content and launch Arma, then check logs for readiness. Use `make
+stop` when finished. Application startup is never enabled at boot.
 
-Connect as `ec2-user` with the configured key, then verify bootstrap:
-
-```sh
-sudo cloud-init status --wait
-sudo systemctl is-enabled docker
-sudo systemctl is-active docker
-sudo docker version
-```
-
-Expect Docker to be enabled and active, with client and server information. For
-bootstrap failures, inspect `/var/log/cloud-init-output.log`. Docker
-administration requires `sudo`.
+Syntax, credential validation, and mocked provisioning tests pass. SSH
+transport, root installation, and new-host startup remain untested.
 
 ### Application Setup
 
-Application deployment remains manual. The host layout and two-container
-service setup below were verified on EC2 on 2026-12-19. This is a runtime
-contract, not a complete installation procedure.
+The installer targets the runtime contract below, verified manually on EC2 on
+2026-12-19. Automated initial deployment has not yet been verified.
 
 #### Host Layout
 
@@ -382,9 +346,8 @@ Neither guarantees a complete historical log.
 
 ### Backup and Recovery
 
-Full provisioning and restoration after stack recreation remain manual. Define
-backup scope and test restoration before destructive infrastructure changes.
-Stopping EC2 is not a backup.
+Backup and restoration remain manual. Define backup scope and test restoration
+before destructive infrastructure changes.
 
 For profile recovery, back up the entire host directory
 `/srv/ignition/game/profiles` while the server is stopped cleanly. Restore it
@@ -410,8 +373,8 @@ aws cloudformation wait stack-delete-complete \
 
 ## Next Milestones
 
-1. Implement and test profile backup/restoration, then automate new-stack
-   provisioning and application deployment.
+1. Verify automated new-stack deployment end to end. Profile backups remain
+   manual; automated backup/restoration is deferred.
 2. Add TeamSpeak with its own configuration, storage, and ports.
 3. Measure real-session resource use and costs before changing instance sizing
    or making commitments.

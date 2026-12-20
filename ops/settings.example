@@ -1,8 +1,21 @@
 # -*- mode: sh; sh-shell: bash; -*-
 
+# Shared AWS settings and routine operator commands.
 AWS_REGION="us-west-1"
 STACK_NAME="your-stack-name"
 SERVER_HOST="host.example.com"
 SSH_USER="ec2-user"
 SSH_KEY="$HOME/.ssh/your-key.pem"
 CONFIG_SOURCE="$REPO_ROOT/config"
+
+# New-stack provisioning. Use a distinct hostname for a second stack.
+AMI_ID="ami-replace-with-pinned-value"
+KEY_NAME="your-existing-ec2-key-pair"
+SSH_CIDR="your-public-ipv4-address/32"
+HOSTED_ZONE_ID="your-existing-hosted-zone-id"
+ROOT_VOLUME_SIZE="100"
+ECR_REPOSITORY_NAME="your-existing-ecr-repository"
+
+# Application deployment. The repository URI is discovered through AWS.
+IMAGE_DIGEST="sha256:replace-with-image-digest"
+STEAM_ENV_FILE="$REPO_ROOT/docker.env.local"

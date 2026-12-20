@@ -16,7 +16,7 @@ Parameters:
 
   RootVolumeSize:
     Type: Number
-    Default: 300
+    Default: 100
     Description: Root EBS volume size in GiB
 
   HostedZoneId:
