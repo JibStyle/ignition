@@ -3,8 +3,8 @@
 Dockerized Arma 3 server with AWS EC2 infrastructure and private images in
 Amazon ECR.
 
-The operator workflow is verified on the existing EC2 deployment. New-stack
-provisioning and initial deployment automation are locally tested only.
+New-host provisioning, deployment, update/fast startup, public client joins,
+and stop/start behavior were verified on EC2 on 2026-12-21.
 
 ## Project Overview
 
@@ -209,9 +209,6 @@ reproducibility.
 
 ### Provision and Deploy a New Host
 
-Initial-setup automation is locally tested but not yet verified against AWS.
-The existing deployment's routine operator workflow remains verified.
-
 Requires configured AWS credentials, an existing EC2 key pair, public hosted
 zone, and ECR repository containing a compatible image running as UID/GID
 `10001:10001`. Deployment also requires Python 3 locally.
@@ -251,13 +248,15 @@ Both containers remain stopped; selected mode is `update`. Run `make update` to
 download content and launch Arma, then check logs for readiness. Use `make
 stop` when finished. Application startup is never enabled at boot.
 
-Syntax, credential validation, and mocked provisioning tests pass. SSH
-transport, root installation, and new-host startup remain untested.
+Run `make test` for credential validation and mocked provisioning tests. Live
+verification covered SSH transport, bootstrap, root installation, instance-role
+image pull, initial downloads, update/fast client joins, Docker-only boot, and
+graceful update-mode shutdown.
 
 ### Application Setup
 
-The installer targets the runtime contract below, verified manually on EC2 on
-2026-12-19. Automated initial deployment has not yet been verified.
+The installer implements the runtime contract below, verified on a fresh EC2
+host on 2026-12-21.
 
 #### Host Layout
 
@@ -373,8 +372,8 @@ aws cloudformation wait stack-delete-complete \
 
 ## Next Milestones
 
-1. Verify automated new-stack deployment end to end. Profile backups remain
-   manual; automated backup/restoration is deferred.
+1. Automate registry provisioning and image publishing. Profile backup and
+   restoration remain manual and untested.
 2. Add TeamSpeak with its own configuration, storage, and ports.
 3. Measure real-session resource use and costs before changing instance sizing
    or making commitments.
