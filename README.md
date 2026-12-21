@@ -81,14 +81,14 @@ game startup. Abrupt termination can leave the script in the container.
 
 ### Build
 
-Match your host UID/GID for bind-mount access:
+Build with your host UID/GID for bind-mount access:
 
 ```sh
-docker build \
-  --build-arg IGNITION_UID="$(id -u)" \
-  --build-arg IGNITION_GID="$(id -g)" \
-  -t ignition:local .
+make build
 ```
+
+This creates `ignition:local` for local use, not EC2 deployment. Published EC2
+images must use UID/GID `10001:10001`.
 
 Rebuild after changing the Dockerfile or bundled scripts.
 
